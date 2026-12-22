@@ -1,494 +1,182 @@
-EliteA SDK
-=========
+# EliteA SDK
 
-EliteA SDK, built on top of Langchain, enables the creation of intelligent agents within the EliteA Platform using project-specific prompts and data sources. This SDK is designed for developers looking to integrate advanced AI capabilities into their projects with ease.
+SDK for building LangChain and LangGraph agents that use resources from the EliteA Platform.
 
-Prerequisites
--------------
+## Project Description
 
-Before you begin, ensure you have the following requirements met:
+`elitea_sdk` (version 0.13.17) is a Python SDK for building agents for the EliteA Platform. It is built on LangChain and LangGraph. It includes a runtime for agents and pipelines, a large set of toolkits that connect to external services, and a CLI. A Streamlit app lets you debug and test toolkits locally. It is for developers who build EliteA agents or add new toolkits.
 
-*   Python 3.10+
-*   An active deployment of Project EliteA
-*   Access to personal project
+## Key Features
 
-Installation
-------------
+- **Agent runtime:** LangChain and LangGraph agents, pipeline builder and validator, middleware (planning, summarization, input guard, sensitive tool guard, project context) and guardrails.
+- **Toolkits:** integrations for ADO, Aha, AWS/Azure/GCP/Kubernetes, Bitbucket, Confluence, Figma, GitHub, GitLab, Gmail, Jira, Keycloak, Microsoft Graph, Outlook, Teams, Postman, QTest, Salesforce, ServiceNow, SharePoint, Slack, SQL, Tavily, TestRail, Xray, Zephyr (several variants) and more.
+- **Indexing and vector stores:** base, code and non-code indexer toolkits, Tree-sitter code chunkers, semantic chunkers, and vector adapters. Chroma and pgvector are among the dependencies.
+- **Document loaders:** CSV, Excel, PDF, DOCX, PPTX, HTML, JSON, Markdown, image, email, and others.
+- **MCP support:** MCP client discovery and management, OAuth and adapters.
+- **Sandboxes:** Pyodide and remote sandboxes, and a Deno sandbox.
+- **CLI:** the `elitea` command with an interactive agent chat, a test-case runner, and filesystem, planning, terminal and approval tools.
+- **Local debugging UI:** a Streamlit app with a toolkit testing tab and breakpoint support in toolkit code.
+- **System trust store TLS:** the SDK uses the OS trust store via `truststore`.
+- **Code knowledge graph:** `community/inventory` has parsers for many languages.
 
-It is recommended to use a Python virtual environment to avoid dependency conflicts and keep your environment isolated.
+## Tech Stack
 
-### 1. Create and activate a virtual environment
+- Python ≥ 3.10
+- LangChain, LangGraph, Pydantic, FastAPI, SQLAlchemy, OpenAI and Anthropic clients
+- Streamlit (local debugging), Click and Rich (CLI)
+- Docker and Docker Compose, pgvector
+- pytest for testing
 
-For **Unix/macOS**:
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
+## Project Structure
+
+```text
+.
+├── elitea_local.py            # Streamlit app for local debugging and toolkit testing
+├── docker-compose.yml         # Test container + pgvector-db (port 5435)
+├── docker-compose.mutation.yml, Dockerfile.mutation-worker  # Mutation testing
+├── infra/                     # Base image Dockerfile, Deno sandbox
+├── scripts/check_dependencies.sh
+├── elitea_sdk/
+│   ├── cli/                   # CLI (chat, agent/MCP/toolkit loaders, test cases, tools)
+│   ├── community/inventory/   # Code knowledge graph and language parsers
+│   ├── configurations/        # Credential/config models per integration
+│   ├── runtime/               # Clients, guardrails, langchain, middleware, pipeline, toolkits, tools, utils
+│   └── tools/                 # Toolkits (each has __init__.py and api_wrapper.py), chunkers, vector adapters
+├── tests/                     # Unit tests
+├── docs/                      # CLI, guides, indexer, inventory and tools docs
+├── .elitea/                   # Agent definitions, mcp.json, tool configs, pipeline integration tests
+└── .github/                   # Workflows, actions, Copilot agents, skills
 ```
 
-For **Windows**:
-```bat
-python -m venv .venv
-venv\Scripts\activate
-```
+## Prerequisites
 
-### 2. Install dependencies
+- Python 3.10 or newer
+- Access to an EliteA Platform deployment (deployment URL, API key and project ID)
+- Docker and Docker Compose (optional, for containerized tests)
+- Credentials for any external service whose toolkit you use
 
-Install all required dependencies for the SDK and toolkits:
+## Setup / Installation
 
-```bash
-pip install -U '.[all]'
-```
+1. Clone the repository:
 
-Environment Setup
------------------
-
-Before running your EliteA agents, set up your environment variables. Create a `.env` file in the root directory of your project and include your Project EliteA credentials:
-
-```.env
-DEPLOYMENT_URL=<your_deployment_url>
-API_KEY=<your_api_key>
-PROJECT_ID=<your_project_id>
-```
-
-NOTE: these variables can be grabbed from your Elitea platform configuration page.
-![Platform configuration](docs/readme_imgs/platform_config.png "Platform configuration")
-
-### Custom .env File Location
-
-By default, the CLI looks for `.env` files in the following order:
-1. `.elitea/.env` (recommended)
-2. `.env` in the current directory
-
-You can override this by setting the `ELITEA_ENV_FILE` environment variable:
-
-```bash
-export ELITEA_ENV_FILE=/path/to/your/.env
-elitea-cli agent chat
-```
-
-### Enterprise TLS / DLP Environments
-
-By default, most Python HTTP libraries validate TLS certificates against the
-bundled [`certifi`](https://pypi.org/project/certifi/) CA store and ignore the
-operating system trust store. In corporate environments that perform TLS
-inspection (DLP proxies), traffic is re-signed with a private root CA that is
-installed into the **system** trust store — which those libraries would not see,
-causing `CERTIFICATE_VERIFY_FAILED` errors.
-
-To avoid this, the SDK automatically routes TLS verification through the operating
-system trust store via [`truststore`](https://pypi.org/project/truststore/). This
-is enabled by default and requires no configuration — just install your corporate
-root CA into the OS trust store as usual.
-
-**Child processes.** An in-process TLS patch does not cross a process boundary, so
-the SDK also exports CA settings for the subprocesses it spawns — the Deno/Pyodide
-code sandbox and Node-based stdio MCP servers (e.g. `npx @playwright/mcp`):
-
-| Runtime | Linux | macOS / Windows |
-|---------|-------|-----------------|
-| Deno    | `DENO_CERT` → system PEM + `DENO_TLS_CA_STORE=system` | `DENO_TLS_CA_STORE=system` (Deno ≥ 1.36) |
-| Node    | `NODE_EXTRA_CA_CERTS` → system PEM | `NODE_OPTIONS=--use-system-ca` (Node ≥ 22.15 only) |
-
-If `SSL_CERT_FILE` is set and points at a PEM bundle, that file takes precedence and
-is propagated to every runtime on all platforms.
-
-To disable all of this (fall back to the `certifi` bundle, set nothing for
-subprocesses), set:
-
-```bash
-export ELITEA_DISABLE_SYSTEM_CA=1
-```
-
-**Known limitations.** On **macOS/Windows with Node < 22.15**, Node's system-store
-flag is unavailable and the OS roots cannot be exported as a file — set
-`SSL_CERT_FILE` to a PEM containing your org root CA to cover that case. On minimal
-Linux images without `ca-certificates` installed, also set `SSL_CERT_FILE`. For Git
-operations (dulwich/paramiko), `SSL_CERT_FILE` is likewise honored.
-
-Using the CLI for Interactive Chat
-----------------------------------
-
-The EliteA SDK includes a powerful CLI for interactive agent chat sessions.
-
-### Starting a Chat Session
-
-```bash
-# Interactive selection (shows all available agents + direct chat option)
-elitea-cli agent chat
-
-# Chat with a specific local agent
-elitea-cli agent chat .elitea/agents/my-agent.agent.md
-
-# Chat with a platform agent
-elitea-cli agent chat my-agent-name
-```
-
-### Direct Chat Mode (No Agent)
-
-You can start a chat session directly with the LLM without any agent configuration:
-
-```bash
-elitea-cli agent chat
-# Select option 1: "Direct chat with model (no agent)"
-```
-
-This is useful for quick interactions or testing without setting up an agent.
-
-### Chat Commands
-
-During a chat session, you can use the following commands:
-
-| Command | Description |
-|---------|-------------|
-| `/help` | Show all available commands |
-| `/model` | Switch to a different model (preserves chat history) |
-| `/add_mcp` | Add an MCP server from your local mcp.json (preserves chat history) |
-| `/add_toolkit` | Add a toolkit from $ELITEA_DIR/tools (preserves chat history) |
-| `/clear` | Clear conversation history |
-| `/history` | Show conversation history |
-| `/save` | Save conversation to file |
-| `exit` | End conversation |
-
-### Enhanced Input Features
-
-The chat interface includes readline-based input enhancements:
-
-| Feature | Key/Action |
-|---------|------------|
-| **Tab completion** | Press `Tab` to autocomplete commands (e.g., `/mo` → `/model`) |
-| **Command history** | `↑` / `↓` arrows to navigate through previous messages |
-| **Cursor movement** | `←` / `→` arrows to move within the current line |
-| **Start of line** | `Ctrl+A` jumps to the beginning of the line |
-| **End of line** | `Ctrl+E` jumps to the end of the line |
-| **Delete word** | `Ctrl+W` deletes the word before cursor |
-| **Clear line** | `Ctrl+U` clears from cursor to beginning of line |
-
-### Dynamic Model Switching
-
-Use `/model` to switch models on the fly:
-
-```
-> /model
-
-🔧 Select a model:
-
-#    Model              Type
-1    gpt-4o             openai
-2    gpt-4o-mini        openai
-3    claude-3-sonnet    anthropic
-
-Select model number: 1
-
-✓ Selected: gpt-4o
-╭──────────────────────────────────────────────────────────────╮
-│ ℹ Model switched to gpt-4o. Agent state reset, chat history  │
-│ preserved.                                                    │
-╰──────────────────────────────────────────────────────────────╯
-```
-
-### Adding MCP Servers Dynamically
-
-Use `/add_mcp` to add MCP servers during a chat session. Servers are loaded from your local `mcp.json` file (typically at `.elitea/mcp.json`):
-
-```
-> /add_mcp
-
-🔌 Select an MCP server to add:
-
-#    Server       Type     Command/URL
-1    playwright   stdio    npx @playwright/mcp@latest
-2    filesystem   stdio    npx @anthropic/mcp-fs
-
-Select MCP server number: 1
-
-✓ Selected: playwright
-╭──────────────────────────────────────────────────────────────╮
-│ ℹ Added MCP: playwright. Agent state reset, chat history     │
-│ preserved.                                                    │
-╰──────────────────────────────────────────────────────────────╯
-```
-
-### Adding Toolkits Dynamically
-
-Use `/add_toolkit` to add toolkits from your `$ELITEA_DIR/tools` directory (default: `.elitea/tools`):
-
-```
-> /add_toolkit
-
-🧰 Select a toolkit to add:
-
-#    Toolkit    Type    File
-1    jira       jira    jira-config.json
-2    github     github  github-config.json
-
-Select toolkit number: 1
-
-✓ Selected: jira
-╭──────────────────────────────────────────────────────────────╮
-│ ℹ Added toolkit: jira. Agent state reset, chat history       │
-│ preserved.                                                    │
-╰──────────────────────────────────────────────────────────────╯
-```
-
-
-
-Using SDK with Streamlit for Local Development
-----------------------------------------------
-
-To use the SDK with Streamlit for local development, follow these steps:
-
-1. Ensure you have Streamlit installed:
-    ```bash
-    pip install streamlit
-    ```
-
-2. Run the Streamlit app:
-    ```bash
-    streamlit run elitea_local.py
-    ```
-
-Note: If **streamlit** throws an error related to **pytorch**, add this `--server.fileWatcherType none` extra arguments.
-Sometimes it tries to index **pytorch** modules, and since they are **C** modules it raises an exception.
-
-Example of launch configuration for Streamlit:
-Important: Make sure to set the correct path to your `.env` file and streamlit.
-![Launch configuration example](docs/readme_imgs/launch_config.png "Launch configuration")
-
-Streamlit Web Application
-------------------------
-
-The EliteA SDK includes a Streamlit web application that provides a user-friendly interface for interacting with EliteA agents. This application is powered by the `streamlit.py` module included in the SDK.
-
-### Key Features
-
-- **Agent Management**: Load and interact with agents created in the EliteA Platform
-- **Authentication**: Easily connect to your EliteA/Elitea deployment using your credentials
-- **Chat Interface**: User-friendly chat interface for communicating with your agents
-- **Toolkit Integration**: Add and configure toolkits for your agents
-- **Session Management**: Maintain conversation history and thread state
-
-### Using the Web Application
-
-1. **Authentication**:
-   - Navigate to the "EliteA Settings" tab in the sidebar
-   - Enter your deployment URL, API key, and project ID
-   - Click "Login" to authenticate with the EliteA Platform
-
-2. **Loading an Agent**:
-   - After authentication, you'll see a list of available agents
-   - Select an agent from the dropdown menu
-   - Specify a version name (default: 'latest')
-   - Optionally, select an agent type and add custom tools
-   - Click "Load Agent" to initialize the agent
-
-3. **Interacting with the Agent**:
-   - Use the chat input at the bottom of the screen to send messages to the agent
-   - The agent's responses will appear in the chat window
-   - Your conversation history is maintained until you clear it
-
-4. **Clearing Data**:
-   - Use the "Clear Chat" button to reset the conversation history
-   - Use the "Clear Config" button to reset toolkit configurations
-
-This web application simplifies the process of testing and interacting with your EliteA agents, making development and debugging more efficient.
-
-Using Elitea toolkits and tools with Streamlit for Local Development
-----------------------------------------------
-
-Actually, toolkits are part of the EliteA SDK (`elitea-sdk/tools`), so you can use them in your local development environment as well.
-To debug it, you can use the `elitea_local.py` file, which is a Streamlit application that allows you 
-to interact with your agents and toolkits by setting the breakpoints in the code of corresponding tool.
-
-# Example of agent's debugging with Streamlit:
-Assume we try to debug the user's agent called `Questionnaire` with the `Confluence` toolkit and `get_pages_with_label` method.
-Pre-requisites:
-- Make sure you have set correct variables in your `.env` file
-- Set the breakpoints in the `elitea_sdk/tools/confluence/api_wrapper.py` file, in the `get_pages_with_label` method
-
-1. Run the Streamlit app (using debug):
-    ```bash
-    streamlit run elitea_local.py
-    ```
-2. Login into the application with your credentials (populated from .env file)
-   - Enter your deployment URL, API key, and project ID (optionally)
-   - Click "Login" to authenticate with the EliteA Platform
-
-   ![login](docs/readme_imgs/login.png "login")
-3. Select `Questionnaire` agent
-
-   ![agent_selection](docs/readme_imgs/agent_selection.png "agent_selection")
-4. Query the agent with the required prompt:
+   ```bash
+   git clone https://github.com/dkaranfilov/elitea-sdk.git
+   cd elitea-sdk
    ```
-   get pages with label `ai-mb`
+
+2. Create and activate a virtual environment:
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
    ```
-5. Debug the agent's code:
-   - The Streamlit app will call the `get_pages_with_label` method of the `Confluence` toolkit
-   - The execution will stop at the breakpoint you set in the `elitea_sdk/tools/confluence/api_wrapper.py` file
-   - You can inspect variables, step through the code, and analyze the flow of execution
-![debugging](docs/readme_imgs/debugging.png "debugging")
 
+3. Install the SDK with all extras:
 
-How to create a new toolkit
-----------------------------------------------
-The toolkit is a collection of pre-built tools and functionalities designed to simplify the development of AI agents. These toolkits provide developers with the necessary resources, such as APIs, data connectors to required services and systems.
-As an initial step, you have to decide on its capabilities to design required tools and its args schema.
-Example of the Testrail toolkit's capabilities:
-- `get_test_cases`: Retrieve test cases from Testrail
-- `get_test_runs`: Retrieve test runs from Testrail
-- `get_test_plans`: Retrieve test plans from Testrail
-- `create_test_case`: Create a new test case in Testrail
-- etc.
+   ```bash
+   pip install -U '.[all]'
+   ```
 
-### General Steps to Create a Toolkit
-### 1. Create the Toolkit package
-Create a new package under `elitea_sdk/tools/` for your toolkit, e.g., `elitea_sdk/tools/mytoolkit/`.
+4. Create a `.env` file:
 
-### 2. Implement the API Wrapper
-Create an `api_wrapper.py` file in your toolkit directory. This file should:
-- Define a config class (subclassing `BaseToolApiWrapper`).
-- Implement methods for each tool/action you want to implement.
-- Provide a `get_available_tools()` method that returns tools' metadata and argument schemas.
+   ```env
+   DEPLOYMENT_URL=<your EliteA deployment URL>
+   API_KEY=<your API key>
+   PROJECT_ID=<your project id>
+   ```
 
-Note: 
-- args schema should be defined using Pydantic models, which will help in validating the input parameters for each tool.
-- make sure tools descriptions are clear and concise, as they will be used by LLM to define on tool's execution chain.
-- clearly define the input parameters for each tool, as they will be used by LLM to generate the correct input for the tool and whether it is required or optional (refer to https://docs.pydantic.dev/2.2/migration/#required-optional-and-nullable-fields if needed).
+### Optional dependency groups
 
-**Example:**
-```python
-# elitea_sdk/tools/mytoolkit/api_wrapper.py
-from ...elitea_base import BaseToolApiWrapper
-from pydantic import create_model, Field
+| Group | Contents |
+|---|---|
+| `runtime` | LangChain, LangGraph, LLM clients, vector stores, MCP adapters, document processing |
+| `tools` | Third-party service SDKs used by toolkits |
+| `community` | `retry-extended`, `elitea-analyse`, `networkx` |
+| `all` | `runtime`, `tools` and `community` |
+| `dev` | pytest, black, flake8, mypy, deepeval, testcontainers, streamlit |
+| `reporting` | pytest-reportportal, pytest-dotenv |
+| `cli` | click, rich, pyyaml, mcp |
 
+### Environment variables
 
-class MyToolkitConfig(BaseToolApiWrapper):
+| Variable | Description |
+|---|---|
+| `DEPLOYMENT_URL` | EliteA Platform deployment URL |
+| `API_KEY` | API key for the platform |
+| `PROJECT_ID` | Project ID |
+| `ELITEA_ENV_FILE` | Overrides the env file location. By default the CLI looks for `.elitea/.env`, then `./.env`. |
+| `ELITEA_DISABLE_SYSTEM_CA` | Set to `1` to disable use of the OS trust store |
+| `SSL_CERT_FILE` | Custom CA bundle. Takes precedence when set. |
 
+When the SDK uses the OS trust store, it also exports CA settings to the Deno and Node subprocesses it spawns.
 
-# Define config fields (e.g., API keys, endpoints)
-api_key: str
+## How to Run the Project
 
+### CLI
 
-def do_something(self, param1: str):
-
-
-   """Perform an action with param1."""
-# Implement your logic here
-return {"result": f"Did something with {param1}"}
-
-
-def get_available_tools(self):
-
-
-   return [
-      {
-         "name": "do_something",
-         "ref": self.do_something,
-         "description": self.do_something.__doc__,
-         "args_schema": create_model(
-            "DoSomethingModel",
-            param1=(str, Field(description="Parameter 1"))
-         ),
-      }
-   ]
+```bash
+elitea agent chat [agent]
 ```
 
-### 3. Implement the Toolkit Configuration Class
-Create an `__init__.py` file in your toolkit directory. This file should:
-- Define a `toolkit_config_schema()` static method for toolkit's configuration (this data is used for toolkit configuration card rendering on UI).
-- Implement a `get_tools(tool)` method to grab toolkit's configuration parameters based on the configuration on UI.
-- Implement a `get_toolkit()` class method to instantiate tools.
-- Return a list of tool instances via `get_tools()`.
-**Example:**
-```python
-# elitea_sdk/tools/mytoolkit/__init__.py
-from pydantic import BaseModel, Field, create_model
-from langchain_core.tools import BaseToolkit, BaseTool
-from .api_wrapper import MyToolkitConfig
-from ...base.tool import BaseAction
+<!-- TODO: The README also refers to the command as `elitea-cli`; the installed script in pyproject.toml is `elitea`. -->
 
-name = "mytoolkit"
+Chat commands: `/help`, `/model`, `/add_mcp`, `/add_toolkit`, `/clear`, `/history`, `/save`, `exit`. Tab completion and history are supported.
 
-def get_tools(tool):
-    return MyToolkit().get_toolkit(
-        selected_tools=tool['settings'].get('selected_tools', []),
-        url=tool['settings']['url'],
-        password=tool['settings'].get('password', None),
-        email=tool['settings'].get('email', None),
-        toolkit_name=tool.get('toolkit_name')
-    ).get_tools()
+### Local debugging UI (Streamlit)
 
-class MyToolkit(BaseToolkit):
-
-
-   tools: list[BaseTool] = []
-
-
-@staticmethod
-def toolkit_config_schema() -> BaseModel:
-
-
-   return create_model(
-         name,
-         url=(str, Field(title="Base URL", description="Base URL for the API")),
-         email=(str, Field(title="Email", description="Email for authentication", default=None)),
-         password=(str, Field(title="Password", description="Password for authentication", default=None)),
-         selected_tools=(list[str], Field(title="Selected Tools", description="List of tools to enable", default=[])),
-     )
-
-
-@classmethod
-def get_toolkit(cls, selected_tools=None, toolkit_name=None, **kwargs):
-   config = MyToolkitConfig(**kwargs)
-
-
-   available_tools = config.get_available_tools()
-   tools = []
-   for tool in available_tools:
-      if selected_tools and tool["name"] not in selected_tools:
-         continue
-   tools.append(BaseAction(
-      api_wrapper=config,
-      name=tool["name"],
-      description=tool["description"],
-      args_schema=tool["args_schema"]
-   ))
-   return cls(tools=tools)
-
-
-def get_tools(self) -> list[BaseTool]:
-
-
-   return self.tools
+```bash
+pip install -U '.[dev]'
+streamlit run elitea_local.py
 ```
 
-### 4. Add the Toolkit to the SDK
-Update the `__init__.py` file in the `elitea_sdk/tools/` directory to include your new toolkit:
+Streamlit serves the UI at `http://localhost:8501` by default. Use the "Toolkit testing" tab to test toolkits.
 
-```python
-# elitea_sdk/tools/__init__.py
+### Docker
 
-def get_tools(tools_list, elitea: 'EliteAClient', llm: 'LLMLikeObject', *args, **kwargs):
-   ...
-   # add your toolkit here with proper type
-   elif tool['type'] == 'mytoolkittype':
-   tools.extend(get_mytoolkit(tool))
-
-# add toolkit's config schema
-def get_toolkits():
-    return [
-    ...,
-    MyToolkit.toolkit_config_schema(),
-    ]
+```bash
+docker compose up
 ```
 
-### 5. Test Your Toolkit
-To test your toolkit, you can use the Streamlit application (`elitea_local.py`) to load and interact with your toolkit. 
-- Login to the platform
-- Select `Toolkit testing` tab
-- Choose your toolkit from the dropdown menu.
-- Adjust the configuration parameters as needed, and then test the tools by sending queries to them.
+- The `elitea-sdk` service uses the image `ghcr.io/eliteaai/elitea-sdk:pyodide092026`. It mounts `.elitea`, `elitea_sdk`, `.git` and `./github` into `/app`.
+- Its default command is `.elitea/tests/test_pipelines/run_all_suites.sh --local suites/github`.
+- The service reads credentials for the integrations from environment variables.
+- The `pgvector-db` service (`ankane/pgvector`) listens on port `5435`.
 
-**NOTE**: use `function mode` for testing of required tool.
+> **Note:** `docker-compose.yml` hardcodes a database password. Change it before you use it outside local development.
 
-![custom_toolkit_config](docs/readme_imgs/custom_toolkit_config.png "custom_toolkit_config")
-![custom_toolkit_testing_interface](docs/readme_imgs/toolkit_testing_interface.png "custom_toolkit_testing_interface")
+### Tests
+
+Unit tests:
+
+```bash
+pip install -U '.[dev]'
+pytest
+```
+
+Pytest writes a JUnit report to `tests/reports/test-results.xml`.
+
+Pipeline integration tests (per-toolkit suites in `.elitea/tests/test_pipelines/suites/`):
+
+```bash
+.elitea/tests/test_pipelines/run_all_suites.sh --local suites/github
+```
+
+## Usage Examples
+
+### Add a new toolkit
+
+1. Create `elitea_sdk/tools/<name>/`.
+2. In `api_wrapper.py`, write a `BaseToolApiWrapper` subclass with Pydantic argument schemas and a `get_available_tools()` method.
+3. In `__init__.py`, implement `toolkit_config_schema()`, `get_tools()` and `get_toolkit()`.
+4. Register the toolkit in `elitea_sdk/tools/__init__.py`.
+5. Test it in the Streamlit "Toolkit testing" tab.
+
+## Contributing
+
+Tests are mostly named by ticket number (for example `tests/.../test_7149_*.py`). CI workflows in `.github/workflows/` run tests on pull requests.
+
+<!-- TODO: No CONTRIBUTING.md was reviewed; add contribution guidelines if they exist. -->
+
+## License
+
+Apache-2.0. See `LICENSE`.
